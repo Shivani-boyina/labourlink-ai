@@ -4,6 +4,12 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.cert.CertificateException;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
@@ -12,14 +18,24 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
+import org.postgresql.ssl.PGjdbcHostnameVerifier;
 
 public final class RenderNeonProbe {
     private static final int POSTGRES_PORT = 5432;
     private static final String DATABASE = "neondb";
     private static final int TIMEOUT_SECONDS = 5;
 
+    // pgJDBC can perform the login on a separate thread when loginTimeout is set.
+    private static volatile String tlsOutcome = "not_verified";
+
     public static void main(String[] args) throws Exception {
+        Logger.getLogger("org.postgresql").setLevel(Level.OFF);
+        reportTrustStore();
         boolean passed = probe();
         if (args.length == 1 && "--serve".equals(args[0])) {
             int port = Integer.parseInt(System.getenv().getOrDefault("PORT", "10000"));
@@ -49,7 +65,17 @@ public final class RenderNeonProbe {
             return false;
         }
 
+        if (!user.equals(user.strip()) || !password.equals(password.strip())
+                || user.chars().anyMatch(Character::isISOControl)
+                || password.chars().anyMatch(Character::isISOControl)) {
+            System.out.println("Neon probe failed stage=configuration reason=credential_whitespace_or_control");
+            return false;
+        }
+
         String stage = "dns";
+        long connectionStart = 0;
+        long connectionMs = 0;
+        boolean authenticated = false;
         try {
             InetAddress[] addresses = resolve(host);
             System.out.println("Neon probe passed stage=dns");
@@ -63,13 +89,18 @@ public final class RenderNeonProbe {
             options.setProperty("password", password);
             options.setProperty("sslmode", "verify-full");
             options.setProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory");
+            options.setProperty("sslhostnameverifier", ObservedHostnameVerifier.class.getName());
             options.setProperty("gssEncMode", "disable");
             options.setProperty("connectTimeout", Integer.toString(TIMEOUT_SECONDS));
             options.setProperty("socketTimeout", Integer.toString(TIMEOUT_SECONDS));
             options.setProperty("loginTimeout", Integer.toString(TIMEOUT_SECONDS + 1));
+            connectionStart = System.nanoTime();
             try (var connection = DriverManager.getConnection(
                     "jdbc:postgresql://" + host + ":" + POSTGRES_PORT + "/" + DATABASE, options)) {
-                System.out.println("Neon probe passed stage=jdbc tls=verify-full");
+                connectionMs = elapsedMillis(connectionStart);
+                authenticated = true;
+                System.out.println("Neon probe passed stage=jdbc sslmode=verify-full tls=" + tlsOutcome
+                        + " authentication=verified connection_ms=" + connectionMs);
                 stage = "sql";
                 connection.setAutoCommit(false);
                 try (var query = connection.createStatement()) {
@@ -94,7 +125,17 @@ public final class RenderNeonProbe {
             System.out.println("Neon probe passed stage=sql select_one=1 database=neondb read_only=on rolled_back=true");
             return true;
         } catch (Exception failure) {
-            System.out.println("Neon probe failed stage=" + stage + " reason=" + failureReason(failure));
+            String reason = failureReason(failure);
+            String tls = switch (reason) {
+                case "tls_certificate", "tls_handshake" -> "failed";
+                default -> tlsOutcome;
+            };
+            String auth = authenticated ? "verified"
+                    : "authentication".equals(reason) ? "rejected" : "not_verified";
+            long elapsed = authenticated ? connectionMs : connectionStart == 0 ? 0 : elapsedMillis(connectionStart);
+            System.out.println("Neon probe failed stage=" + stage + " reason=" + reason
+                    + " sqlstate=" + sqlState(failure) + " exception=" + failure.getClass().getSimpleName()
+                    + " tls=" + tls + " authentication=" + auth + " connection_ms=" + elapsed);
             return false;
         }
     }
@@ -131,25 +172,88 @@ public final class RenderNeonProbe {
         throw lastFailure;
     }
 
+    private static long elapsedMillis(long since) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - since);
+    }
+
+    private static String sqlState(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql && sql.getSQLState() != null
+                    && sql.getSQLState().matches("[A-Z0-9]{5}")) {
+                return sql.getSQLState();
+            }
+        }
+        return "none";
+    }
+
     private static String failureReason(Exception failure) {
+        if ("hostname_mismatch".equals(tlsOutcome)) {
+            return "tls_hostname_mismatch";
+        }
+        boolean sslFailure = false;
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (cause instanceof UnknownHostException) {
                 return "unknown_host";
             }
+            if (cause instanceof CertificateException
+                    || cause instanceof java.security.cert.CertPathBuilderException
+                    || cause instanceof java.security.cert.CertPathValidatorException) {
+                return "tls_certificate";
+            }
             if (cause instanceof SSLException) {
-                return "tls";
+                sslFailure = true;
             }
             if (cause instanceof SocketTimeoutException || cause instanceof TimeoutException
                     || cause instanceof SQLTimeoutException) {
                 return "timeout";
             }
+            if (cause instanceof java.net.ConnectException) {
+                return "connection_refused_or_unreachable";
+            }
             if (cause instanceof SQLException sql) {
-                String state = sql.getSQLState();
-                if (state != null && state.startsWith("28")) {
-                    return "authentication";
+                // pgJDBC's login timer can report an SQL exception without a timeout cause.
+                String message = sql.getMessage();
+                if ("08001".equals(sql.getSQLState()) && message != null
+                        && message.equalsIgnoreCase("Connection attempt timed out.")) {
+                    return "login_timeout";
                 }
             }
         }
-        return "check_failed";
+        String state = sqlState(failure);
+        if (state.startsWith("28")) {
+            return "authentication";
+        }
+        return sslFailure ? "tls_handshake" : "other";
+    }
+
+    private static void reportTrustStore() {
+        String source = System.getProperty("javax.net.ssl.trustStore") != null ? "configured"
+                : Files.isRegularFile(Path.of(System.getProperty("java.home"), "lib", "security", "jssecacerts"))
+                        ? "jssecacerts" : "cacerts";
+        String issuerCount;
+        try {
+            TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            factory.init((KeyStore) null);
+            int count = 0;
+            for (var manager : factory.getTrustManagers()) {
+                if (manager instanceof X509TrustManager x509) {
+                    count += x509.getAcceptedIssuers().length;
+                }
+            }
+            issuerCount = Integer.toString(count);
+        } catch (java.security.GeneralSecurityException failure) {
+            issuerCount = "unavailable";
+        }
+        System.out.println("Neon probe runtime java=" + Runtime.version() + " trust_store=" + source
+                + " trusted_issuers=" + issuerCount);
+    }
+
+    public static final class ObservedHostnameVerifier implements HostnameVerifier {
+        @Override
+        public boolean verify(String hostname, SSLSession session) {
+            boolean verified = PGjdbcHostnameVerifier.INSTANCE.verify(hostname, session);
+            tlsOutcome = verified ? "verified" : "hostname_mismatch";
+            return verified;
+        }
     }
 }
