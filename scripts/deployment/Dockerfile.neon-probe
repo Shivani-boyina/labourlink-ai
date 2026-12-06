@@ -1,0 +1,11 @@
+FROM maven:3.9-eclipse-temurin-17 AS build
+WORKDIR /probe
+COPY scripts/deployment/RenderNeonProbe.java .
+RUN mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy -Dartifact=org.postgresql:postgresql:42.7.15 -DoutputDirectory=/probe \
+    && javac -d /probe RenderNeonProbe.java
+
+FROM eclipse-temurin:17-jre
+WORKDIR /probe
+COPY --from=build /probe/RenderNeonProbe.class /probe/postgresql-42.7.15.jar ./
+USER 10001
+ENTRYPOINT ["java", "-cp", "/probe:/probe/postgresql-42.7.15.jar", "RenderNeonProbe", "--serve"]
