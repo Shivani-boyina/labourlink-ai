@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.env.MapPropertySource;
 
 /** Proves the Windows named-pipe target before Spring can open its datasource. */
@@ -21,6 +22,10 @@ public final class TestDatabaseSafetyInitializer implements ApplicationContextIn
     @Override
     public void initialize(ConfigurableApplicationContext context) {
         try {
+            if (System.getenv("LABOURLINK_PG_TEST_DIR") != null) {
+                initializePostgresql(context);
+                return;
+            }
             String account = context.getEnvironment().matchesProfiles("release-browser")
                     ? "release_browser_runtime" : DATABASE_USER;
             String url = verifiedUrl(account);
@@ -33,8 +38,51 @@ public final class TestDatabaseSafetyInitializer implements ApplicationContextIn
                     "spring.sql.init.mode", "never",
                     "JWT_SECRET", UUID.randomUUID().toString())));
         } catch (Exception failure) {
-            throw new IllegalStateException("Refusing to start tests without a verified named-pipe scratch database", failure);
+            throw new IllegalStateException("Refusing to start tests without a verified scratch database", failure);
         }
+    }
+
+    public static boolean databaseConfigured() {
+        return System.getenv("LABOURLINK_PG_TEST_DIR") != null
+                || java.util.Objects.toString(System.getenv("LABOURLINK_BATCH105_PIPE"), "")
+                    .matches(PREFIX + "[a-f0-9]{32}");
+    }
+
+    private static synchronized void initializePostgresql(ConfigurableApplicationContext context) throws Exception {
+        Path data = Path.of(System.getenv("LABOURLINK_PG_TEST_DIR")).toRealPath();
+        Path target = Path.of("target").toRealPath();
+        if (!data.getFileName().toString().equals("data") || !data.getParent().getParent().equals(target)
+                || !data.getParent().getFileName().toString().matches("pg-rehearsal-[a-f0-9]{32}")) {
+            throw new IllegalStateException("Expected a disposable PostgreSQL data directory");
+        }
+        int port = Integer.parseInt(System.getenv("LABOURLINK_PG_TEST_PORT"));
+        if (port < 1024 || port > 65535) throw new IllegalStateException("Invalid scratch port");
+        String url = "jdbc:postgresql://127.0.0.1:" + port + "/postgres?connectTimeout=3";
+        String account = "labourlink_scratch";
+        String password = System.getenv("LABOURLINK_PG_TEST_PASSWORD");
+        if (password == null || !password.matches("[a-f0-9]{32}")) throw new IllegalStateException("Invalid scratch password");
+        try (var connection = DriverManager.getConnection(url, account, password);
+             var statement = connection.createStatement()) {
+            boolean install;
+            try (var identity = statement.executeQuery("SELECT current_setting('data_directory'), current_user, to_regclass('public.workers') IS NULL")) {
+                if (!identity.next() || !Files.isSameFile(data, Path.of(identity.getString(1))) || !account.equals(identity.getString(2))) {
+                    throw new IllegalStateException("Unexpected PostgreSQL instance");
+                }
+                install = identity.getBoolean(3);
+            }
+            if (install) {
+                connection.setAutoCommit(false);
+                String baseline = new ClassPathResource("db/postgresql/V001__baseline.sql").getContentAsString(StandardCharsets.UTF_8);
+                statement.execute(baseline);
+                connection.commit();
+            }
+        }
+        context.getEnvironment().addActiveProfile("postgresql");
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("verifiedPostgresqlScratch", Map.of(
+                "spring.datasource.url", url, "spring.datasource.username", account, "spring.datasource.password", password,
+                "spring.jpa.hibernate.ddl-auto", "validate", "spring.sql.init.mode", "never",
+                "spring.jpa.properties.hibernate.type.preferred_instant_jdbc_type", "TIMESTAMP",
+                "JWT_SECRET", UUID.randomUUID().toString())));
     }
 
     private static String verifiedUrl(String account) throws Exception {

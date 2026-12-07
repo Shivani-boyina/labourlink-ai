@@ -54,6 +54,13 @@ class MLPredictionClientTest {
         features.put("job_duration_days", 15);
 
         Map<String, Object> result = createClient().predict(features);
+        var batch = createClient().predictBatch(java.util.List.of(features, features));
+        assertEquals(2, batch.size());
+        for (var row : batch) {
+            assertEquals(result.get("model"), row.get("model"));
+            assertEquals(((Number) result.get("match_percentage")).doubleValue(),
+                    ((Number) row.get("match_percentage")).doubleValue(), 0.01);
+        }
 
         assertNotNull(result);
         assertTrue(result.containsKey("prediction"));

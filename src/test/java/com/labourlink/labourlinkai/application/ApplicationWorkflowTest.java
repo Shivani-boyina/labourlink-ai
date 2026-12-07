@@ -222,6 +222,38 @@ class ApplicationWorkflowTest {
     }
 
     @Test
+    void vijayawadaHelperUsesBothRecommendationContractsAndContractorPrivacy() throws Exception {
+        Worker helper = workerRepository.findById(worker1Id).orElseThrow();
+        helper.setSkill("Helper");
+        helper.setLocation("Vijayawada");
+        helper.setExperience(4);
+        helper.setAvailability(true);
+        workerRepository.save(helper);
+
+        Job matching = jobRepository.findById(jobId).orElseThrow();
+        matching.setRequiredSkill("Helper");
+        matching.setLocation("Vijayawada");
+        matching.setMinimumExperience(4);
+        jobRepository.save(matching);
+        Job differentLocation = jobRepository.save(new Job(null, "Fixture nonmatching", "", "Helper",
+                "Gudivada", 900.0, 1, "OPEN", contractorId));
+
+        String auth = "Bearer " + worker1Token;
+        String rows = "[?(@.job.jobId == " + jobId + ")]";
+        mockMvc.perform(get("/jobs/recommendations/me").header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$" + rows).isNotEmpty());
+        mockMvc.perform(get("/jobs/recommendations/me").param("details", "true").header("Authorization", auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.recommendations" + rows).isNotEmpty())
+                .andExpect(jsonPath("$.excludedJobs['" + differentLocation.getJobId() + "']").value("LOCATION"));
+        mockMvc.perform(get("/jobs/{id}/matches", jobId).header("Authorization", "Bearer " + contractorToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.workerId == " + worker1Id + ")]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.workerId == " + worker1Id + " && @.phone != null)]").isEmpty());
+        mockMvc.perform(get("/jobs/{id}/matches", jobId).header("Authorization", "Bearer " + otherContractorToken))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     @DisplayName("Contractor job ownership and published status come from the authenticated account")
     void contractor_createJob_usesAuthenticatedOwnerAndOpenStatus() throws Exception {
         Job requested = new Job();

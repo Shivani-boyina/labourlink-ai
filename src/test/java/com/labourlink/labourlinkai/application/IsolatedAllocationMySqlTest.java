@@ -18,7 +18,7 @@ import com.labourlink.labourlinkai.repository.WorkerRepository;
 import com.labourlink.labourlinkai.service.AllocationService;
 import com.labourlink.labourlinkai.service.ApplicationService;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ContextConfiguration;
@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-@EnabledIfEnvironmentVariable(named = "LABOURLINK_BATCH105_PIPE", matches = "LabourLinkRestore_[a-f0-9]{32}")
+@EnabledIf("com.labourlink.labourlinkai.TestDatabaseSafetyInitializer#databaseConfigured")
 @SpringBootTest
 @ContextConfiguration(initializers = TestDatabaseSafetyInitializer.class)
 class IsolatedAllocationMySqlTest {

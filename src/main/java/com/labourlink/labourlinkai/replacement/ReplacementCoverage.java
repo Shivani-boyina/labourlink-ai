@@ -23,7 +23,6 @@ public class ReplacementCoverage {
     @Column(length = 16)
     DailyAttendance.Status attendanceStatus;
     Long markedByContractorId;
-    @Column(columnDefinition = "datetime(6)")
     Instant markedAt;
     protected ReplacementCoverage() {
     }

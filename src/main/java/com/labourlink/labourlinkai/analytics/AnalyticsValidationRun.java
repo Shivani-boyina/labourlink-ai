@@ -10,7 +10,7 @@ public class AnalyticsValidationRun {
     public String status;
     public Instant startedAt;
     public Instant completedAt;
-    @Lob @Column(columnDefinition = "LONGTEXT") public String report;
+    @Column(columnDefinition = "text") public String report;
     public String error;
     protected AnalyticsValidationRun() {}
     AnalyticsValidationRun(String id) {

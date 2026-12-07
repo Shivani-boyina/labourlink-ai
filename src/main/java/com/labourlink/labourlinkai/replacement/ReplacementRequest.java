@@ -14,11 +14,8 @@ public class ReplacementRequest {
     Long allocationId;
     Long absenceId;
     LocalDate workDate;
-    @Column(columnDefinition = "datetime(6)")
     Instant requestedAt;
-    @Column(columnDefinition = "datetime(6)")
     Instant absenceMarkedAt;
-    @Column(columnDefinition = "datetime(6)")
     Instant cancelledAt;
     protected ReplacementRequest() {
     }

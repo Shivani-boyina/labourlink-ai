@@ -1,6 +1,7 @@
 
 package com.labourlink.labourlinkai.security;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -17,6 +18,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.CorsFilter;
 
 import java.util.List;
 
@@ -36,8 +38,11 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(
-            HttpSecurity http) throws Exception {
+            HttpSecurity http, @Value("${app.maintenance.write-freeze:false}") boolean writeFreeze) throws Exception {
 
+        if (writeFreeze) {
+            http.addFilterAfter(new WriteFreezeFilter(), CorsFilter.class);
+        }
         http
                 .csrf(csrf -> csrf.disable())
 

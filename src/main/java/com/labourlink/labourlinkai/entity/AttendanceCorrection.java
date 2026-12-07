@@ -17,10 +17,8 @@ public class AttendanceCorrection {
     private String newStatus;
     private String reason;
     private Long previousActorId;
-    @Column(columnDefinition = "datetime(6)")
     private Instant previousMarkedAt;
     private Long contractorId;
-    @Column(columnDefinition = "datetime(6)")
     private Instant correctedAt;
 
     protected AttendanceCorrection() {

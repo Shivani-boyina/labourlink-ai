@@ -2,6 +2,7 @@ package com.labourlink.labourlinkai.analytics;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -19,12 +20,17 @@ public class AnalyticsController {
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "dataset-validation"); thread.setDaemon(true); return thread;
     });
+    private final boolean writeFreeze;
     private boolean running;
-    public AnalyticsController(EmploymentAnalyticsService employment, DatasetValidationEngine engine, AnalyticsRunRepository runs, ObjectMapper mapper) {
+    public AnalyticsController(EmploymentAnalyticsService employment, DatasetValidationEngine engine, AnalyticsRunRepository runs, ObjectMapper mapper,
+                               @Value("${app.maintenance.write-freeze:false}") boolean writeFreeze) {
         this.employment = employment; this.engine = engine; this.runs = runs; this.mapper = mapper;
-        runs.findFirstByOrderByStartedAtDesc().filter(run -> "RUNNING".equals(run.status)).ifPresent(run -> {
-            run.status = "FAILED"; run.error = "Server restarted before validation completed"; run.completedAt = Instant.now(); runs.save(run);
-        });
+        this.writeFreeze = writeFreeze;
+        if (!writeFreeze) {
+            runs.findFirstByOrderByStartedAtDesc().filter(run -> "RUNNING".equals(run.status)).ifPresent(run -> {
+                run.status = "FAILED"; run.error = "Server restarted before validation completed"; run.completedAt = Instant.now(); runs.save(run);
+            });
+        }
     }
     @GetMapping("/employment")
     public EmploymentAnalyticsService.Dashboard dashboard(@RequestParam(defaultValue = "30") int days) {
@@ -33,6 +39,9 @@ public class AnalyticsController {
     }
     @PostMapping("/validation")
     public synchronized ResponseEntity<AnalyticsValidationRun> start() {
+        if (writeFreeze) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Writes are paused for maintenance");
+        }
         if (running) throw new ResponseStatusException(HttpStatus.CONFLICT, "Validation is already running");
         var run = runs.save(new AnalyticsValidationRun(UUID.randomUUID().toString()));
         running = true;

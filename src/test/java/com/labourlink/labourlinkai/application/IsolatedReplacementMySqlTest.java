@@ -16,14 +16,16 @@ import com.labourlink.labourlinkai.replacement.ReplacementService;
 import com.labourlink.labourlinkai.service.AllocationService;
 import com.labourlink.labourlinkai.service.ApplicationService;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ContextConfiguration;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -34,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ContextConfiguration(initializers = TestDatabaseSafetyInitializer.class)
-@EnabledIfEnvironmentVariable(named = "LABOURLINK_BATCH105_PIPE", matches = "LabourLinkRestore_[a-f0-9]{32}")
+@EnabledIf("com.labourlink.labourlinkai.TestDatabaseSafetyInitializer#databaseConfigured")
 class IsolatedReplacementMySqlTest {
     @Autowired ReplacementService replacements;
     @Autowired ApplicationService applications;
@@ -142,7 +144,9 @@ class IsolatedReplacementMySqlTest {
         assertThatThrownBy(() -> replacements.respond(two.getPhone(), cancelled.offerId(), true)).hasMessageContaining("CANCELLED");
 
         var expired = replacements.send(fixture.owner().getPhone(), request.requestId(), three.getWorkerId());
-        jdbc.update("UPDATE replacement_offers SET offered_at=UTC_TIMESTAMP(6)-INTERVAL 2 MINUTE, expires_at=UTC_TIMESTAMP(6)-INTERVAL 1 MINUTE WHERE id=?", expired.offerId());
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        jdbc.update("UPDATE replacement_offers SET offered_at=?, expires_at=? WHERE id=?",
+                now.minusMinutes(2), now.minusMinutes(1), expired.offerId());
         assertThat(replacements.workerOffers(three.getPhone())).extracting(ReplacementService.OfferView::state).contains(OfferState.EXPIRED);
         assertThatThrownBy(() -> replacements.respond(three.getPhone(), expired.offerId(), true)).hasMessageContaining("EXPIRED");
         assertThat(replacements.cancelRequest(fixture.owner().getPhone(), request.requestId()).state()).isEqualTo("CANCELLED");

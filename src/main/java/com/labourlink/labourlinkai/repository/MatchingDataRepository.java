@@ -68,11 +68,11 @@ public class MatchingDataRepository {
                 WHERE a.job_id = :job AND a.worker_id IN (:ids) AND a.status = 'ACCEPTED'
                 UNION
                 SELECT wa.worker_id FROM worker_allocations wa WHERE wa.worker_id IN (:ids)
-                AND ((wa.status = 'ACTIVE' AND (wa.start_date IS NULL OR :start IS NULL))
+                AND ((wa.status = 'ACTIVE' AND (wa.start_date IS NULL OR CAST(:start AS DATE) IS NULL))
                     OR (wa.status IN ('ACTIVE','COMPLETED') AND wa.start_date <= :end AND wa.end_date >= :start))
                 UNION
                 SELECT c.worker_id FROM replacement_coverage c WHERE c.worker_id IN (:ids)
-                AND ((:start IS NULL AND c.work_date >= :today) OR (c.work_date BETWEEN :start AND :end))
+                AND ((CAST(:start AS DATE) IS NULL AND c.work_date >= :today) OR (c.work_date BETWEEN :start AND :end))
                 """, parameters, (row, index) -> row.getLong(1)));
     }
 }

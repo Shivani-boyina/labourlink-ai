@@ -19,7 +19,7 @@ public class Application {
 
     private String status;
 
-    @Column(name = "accepted_at", columnDefinition = "datetime(6)")
+    @Column(name = "accepted_at")
     private Instant acceptedAt;
 
     public Application() {

@@ -17,7 +17,7 @@ import com.labourlink.labourlinkai.review.WorkerReviewService;
 import com.labourlink.labourlinkai.service.AllocationService;
 import com.labourlink.labourlinkai.service.ApplicationService;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ContextConfiguration(initializers = TestDatabaseSafetyInitializer.class)
-@EnabledIfEnvironmentVariable(named = "LABOURLINK_BATCH105_PIPE", matches = "LabourLinkRestore_[a-f0-9]{32}")
+@EnabledIf("com.labourlink.labourlinkai.TestDatabaseSafetyInitializer#databaseConfigured")
 class IsolatedReviewMySqlTest {
     @Autowired WorkerReviewService reviews;
     @Autowired ReviewReadRepository reads;

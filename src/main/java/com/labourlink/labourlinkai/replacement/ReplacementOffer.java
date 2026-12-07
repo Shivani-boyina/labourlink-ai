@@ -20,15 +20,10 @@ public class ReplacementOffer {
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(length = 16)
     OfferState state;
-    @Column(columnDefinition = "datetime(6)")
     Instant offeredAt;
-    @Column(columnDefinition = "datetime(6)")
     Instant expiresAt;
-    @Column(columnDefinition = "datetime(6)")
     Instant acceptedAt;
-    @Column(columnDefinition = "datetime(6)")
     Instant declinedAt;
-    @Column(columnDefinition = "datetime(6)")
     Instant cancelledAt;
     protected ReplacementOffer() {
     }

@@ -19,9 +19,7 @@ public class WorkerReview {
     LocalDate evidenceDate;
     Long attendanceId;
     Long coverageId;
-    @Column(columnDefinition = "datetime(6)")
     Instant createdAt;
-    @Column(columnDefinition = "datetime(6)")
     Instant updatedAt;
 
     protected WorkerReview() {

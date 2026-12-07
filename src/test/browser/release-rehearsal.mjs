@@ -8,7 +8,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 const run = process.env.LABOURLINK_RELEASE_RUN;
 const backend = new URL(process.env.LABOURLINK_RELEASE_BACKEND);
 assert.equal(backend.hostname, '127.0.0.1');
-assert.match(run, /[\\/]RestoreVerification[\\/][a-f0-9]{32}$/);
+assert.match(run, /[\\/](?:RestoreVerification|pg-rehearsal-[a-f0-9]{32})[\\/][a-f0-9]{32}$/);
 const app = resolve('labourlink-ai-frontend');
 const bundle = join(run, 'release-frontend');
 const vite = join(app, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -313,7 +313,7 @@ try {
     await see('Profile details saved.');
     assert.equal((await request('/contractors/me', { actor: actors.owner })).data.district, 'Ranga Reddy');
   });
-  await group('job creation, editing and public details', async () => {
+  await group('job creation, editing, search filters and public details', async () => {
     await go('/contractor/jobs/create');
     await see('Post a New Job');
     const values = { title, requiredSkill: 'Mason', location: 'Hyderabad', category: 'Masonry', state: 'Telangana',
@@ -328,12 +328,20 @@ try {
     jobId = job.jobId;
     await go('/contractor/jobs/' + jobId + '/edit');
     await see('Edit Job Details');
+    await visible('#title');
+    assert.equal(await evaluate(() => document.querySelector('#title').value), title);
     await fill('#title', title + ' edited');
     await submit();
     await see('Job updated.');
+    await path('/contractor/dashboard');
     title += ' edited';
     await go('/jobs/' + jobId);
     await see(title);
+    const filters = '/jobs/search?skill=Mason&location=Hyderabad&minWage=700';
+    const matches = await request(filters, { actor: actors.owner });
+    const excluded = await request(filters + '&maxWage=699', { actor: actors.owner });
+    assert.ok(matches.some(({ job }) => job.jobId === jobId));
+    assert.ok(excluded.every(({ job }) => job.jobId !== jobId));
   });
   await group('original ML score, missing and unsupported encodings, and simulated service outage', async () => {
     await fixtureActor(actors.alternate);
@@ -350,8 +358,8 @@ try {
         offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
       });
     }
-    await see('Original model score', 14000);
-    await see('Rule-based recommendation');
+    await see('Overall ML match score', 14000);
+    await see('Overall rules-based compatibility score');
     await see('Worker category — missing');
     await see('Worker category — unsupported by the trained model');
     const candidate = (await request('/jobs/' + jobId + '/matches', { actor: actors.owner })).find((row) => row.workerId === actors.regular.id);
@@ -482,6 +490,16 @@ try {
     await see('Release rehearsal verified replacement attendance');
     await see('Coverage confirmed');
   });
+  await group('contractor workforce metrics and recorded employment analytics', async () => {
+    await login(actors.owner);
+    await see('Eligible workers for open jobs');
+    await see('Workers with completed work');
+    await go('/contractor/analytics');
+    await see('Monthly employment percentage');
+    await fill('select:has(option[value="7"])', '7');
+    await see('Weekly employment percentage');
+    await request('/analytics/employment?days=7', { actor: actors.regular, status: 403 });
+  });
   }
   const secrets = [password, process.env.LABOURLINK_RELEASE_JWT_CANARY, ...Object.values(actors).map((actor) => actor.token)]
     .filter((value) => value?.length > 20);
@@ -497,7 +515,7 @@ try {
 } catch (error) {
   console.error('BROWSER STOP ' + error.message);
   console.error('BROWSER TOTAL ' + pass + ' passed, 1 failed, '
-    + Math.max(0, (dashboardRepairOnly ? 0 : 9) - pass) + ' not reached');
+    + Math.max(0, (dashboardRepairOnly ? 0 : 10) - pass) + ' not reached');
   process.exitCode = 1;
 } finally {
   await unlink(failureSwitch).catch(() => {});

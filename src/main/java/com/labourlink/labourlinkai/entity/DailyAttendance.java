@@ -26,7 +26,7 @@ public class DailyAttendance {
     private Status status;
     @Column(nullable = false)
     private Long markedByContractorId;
-    @Column(nullable = false, columnDefinition = "datetime(6)")
+    @Column(nullable = false)
     private Instant markedAt;
 
     protected DailyAttendance() {

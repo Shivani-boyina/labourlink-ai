@@ -26,7 +26,7 @@ public class WorkerAllocation {
     private Long workerId;
     @Column(nullable = false)
     private Long contractorId;
-    @Column(nullable = false, columnDefinition = "datetime(6)")
+    @Column(nullable = false)
     private Instant allocatedAt;
     private LocalDate startDate;
     private LocalDate endDate;
